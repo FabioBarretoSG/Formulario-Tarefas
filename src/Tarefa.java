@@ -23,6 +23,13 @@ public class Tarefa {
 
     }
 
+    // construtor reduzido para escrever no Painel
+    public Tarefa(String nome, String prioridade, LocalDate dataEntrega) {
+        this.nome = nome;
+        this.prioridade = prioridade;
+        this.dataEntrega = dataEntrega;
+    }
+
     // Getters
     public String getNome() {
         return nome;

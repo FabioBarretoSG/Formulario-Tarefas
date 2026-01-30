@@ -4,13 +4,44 @@ import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+import static java.util.Map.entry;
 
 
 public class FormularioCadastramento {
 
     public static DefaultListModel<String> MODELO_COMPARTILHADO = new DefaultListModel<>();
+
+    public static void excluirPorNome(String caminhoCSV, String nomeSelecionado) throws Exception {
+        List<String> linhas = Files.readAllLines(Paths.get(caminhoCSV), StandardCharsets.UTF_8);
+        List<String> novas = new ArrayList<>();
+
+        for (String linha : linhas) {
+            if (linha == null || linha.isBlank()) {
+                continue;
+            }
+            String[] dados = linha.split("\\s*,\\s*");
+            String nomeCSV = (dados.length >= 1) ? dados[0] : "";
+
+            if (!nomeCSV.trim().equalsIgnoreCase(nomeSelecionado.trim())) {
+                novas.add(linha);
+            }
+        }
+
+        Files.write(Paths.get(caminhoCSV), novas, StandardCharsets.UTF_8);
+    }
+
+    private static final List<Tarefa> tarefas = new ArrayList<>();
+
 
     public static void main(String[] args) {
         JFrame frame = new JFrame("Cadastro de Tarefa");
@@ -110,25 +141,74 @@ public class FormularioCadastramento {
 
         MODELO_COMPARTILHADO = modeloLista;
 
-        // Carregar tarefas do CSV
+        // Carregar tarefas do CSV ao abrir
+
+        DateTimeFormatter formatadorData = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
+        LocalDate hoje = LocalDate.now();
+
+
+        //Lista que será montada pela leitura das linhas do CSV, pulando o cabecalho
+        List<String[]> tarefasRegistradas = new ArrayList<>();
+
         File arquivo = new File("tarefas.csv");
         if (arquivo.exists()) {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(arquivo), StandardCharsets.UTF_8))) {
+                DateTimeFormatter formatoData = DateTimeFormatter.ofPattern("dd/MM/yyyy");
                 String linha;
                 boolean primeiraLinha = true;
+
+                //pra pular o cabecalho
                 while ((linha = reader.readLine()) != null) {
                     if (primeiraLinha) {
                         primeiraLinha = false;
                         continue;
                     }
-                    String[] dados = linha.split(",");
+
+
+                    //varios espacos virgula varios espacos
+                    //regex101.com
+                    String[] dados = linha.split("\\s*,\\s*");
                     if (dados.length >= 4) {
                         String nome = dados[0];
                         String prioridade = dados[2];
-                        String dataEntrega = dados[3];
-                        modeloLista.addElement(nome + " | " + prioridade + " | " + dataEntrega);
+                        String dataEntregaStr = dados[3];
+                        modeloLista.addElement(nome + " | " + prioridade + " | " + dataEntregaStr);
+
+                        LocalDate dataEntrega = LocalDate.parse(dataEntregaStr, formatoData);
+                        Tarefa t = new Tarefa(nome, prioridade, dataEntrega);
+                        tarefas.add(t);
+
+
+                        //preparando a Lista para usar Stream
+                        tarefasRegistradas.add(dados);
                     }
                 }
+
+                tarefas.sort(Comparator.comparing(Tarefa::getDataEntrega)); // mais antigas primeiro
+
+                modeloLista.clear();
+                for (Tarefa t : tarefas){
+                    modeloLista.addElement(t.getNome() + "  |  " + t.getPrioridade() + "  |  " + t.getDataEntrega().format(formatoData));
+                }
+
+                //aviso de proximidade de Tarefas
+                List<String> avisosDataProxima = tarefasRegistradas.stream().map(d -> entry(d[0].trim(), d[3].trim()))
+                        .filter(filtro -> {
+                                try {
+                                    LocalDate data = LocalDate.parse(filtro.getValue(), formatoData);
+                                    long dias = ChronoUnit.DAYS.between(hoje, data );
+                                    return dias >= 0 && dias <= 3;
+                                } catch (DateTimeException ex) {
+                                    return false;
+                                }
+                        }).map(e -> e.getKey() + " - " + e.getValue()).toList();
+
+                if (!avisosDataProxima.isEmpty()) {
+                    JOptionPane.showMessageDialog(frame, "Atenção - Tarefas com prazo vencendo em 3 dias:\n\n" + String.join("\n\n", avisosDataProxima),
+                            "Atenção aos prazos", JOptionPane.WARNING_MESSAGE);
+                }
+
             } catch (IOException ex) {
                 JOptionPane.showMessageDialog(frame, "Erro ao carregar tarefas: " + ex.getMessage());
             }
@@ -140,27 +220,40 @@ public class FormularioCadastramento {
                 String nome = txtNome.getText();
                 String descricao = txtDescricao.getText();
                 String prioridade = (String) cbPrioridade.getSelectedItem();
+
+                //validação da entrada Data
+                String dataTexto = txtData.getText().trim(); // pegar a data como String para comparar com o REGEX
+
+                //qualquer digito duas vezes, barra, novamente barra, qualquer digito quatro vezes
+                String regex = "\\d{2}/\\d{2}/\\d{4}";
+
+                if (!dataTexto.matches(regex)) {
+                    JOptionPane.showMessageDialog(null, "Data inválida! \nDigite a data no formato dd/MM/yyyy", "Atenção", JOptionPane.WARNING_MESSAGE);
+                }
+
                 DateTimeFormatter formatter = DateTimeFormatter.ofPattern("dd/MM/yyyy");
                 LocalDate dataEntrega = LocalDate.parse(txtData.getText(), formatter);
+                String dataEntregaFor = dataEntrega.format(formatter);
                 String statusTarefa = (String) cbStatus.getSelectedItem();
 
+
+                if (statusTarefa != null && statusTarefa.trim().equalsIgnoreCase("Concluída")) {
+                    int opcao = JOptionPane.showConfirmDialog(null, "Atenção - A Tarefa será cadastrada com Status de Concluída",
+                            "Confirmar Status", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+                    if (opcao != JOptionPane.YES_OPTION) {
+                        return;
+                    }
+
+                }
+
+                //validar entrada Nome da Tarefa
                 if (nome == null || nome.trim().length() < 5) {
-                    JOptionPane.showMessageDialog(
-                            null,
-                            "O nome da tarefa deve ter pelo menos 5 letras.",
-                            "Erro de Validação",
-                            JOptionPane.ERROR_MESSAGE
-                    );
+                    JOptionPane.showMessageDialog(null, "O nome da tarefa deve ter pelo menos 5 letras.", "Erro de Validação", JOptionPane.ERROR_MESSAGE);
                     return;
                 }
-                LocalDate hoje = LocalDate.now();
-                if (dataEntrega.isBefore(hoje)) {
-                    JOptionPane.showMessageDialog(
-                            null,
-                            "A data de entrega não pode ser anterior à data atual.",
-                            "Erro de Validação",
-                            JOptionPane.ERROR_MESSAGE
-                    );
+
+                //Validar Data como futura
+                if (dataEntrega.isBefore(hoje)) {JOptionPane.showMessageDialog(null, "A data de entrega não pode ser anterior à data atual.", "Erro de Validação", JOptionPane.ERROR_MESSAGE);
                     return;
                 }
 
@@ -174,21 +267,36 @@ public class FormularioCadastramento {
                     nivelPrioridade = 2;
                 }
 
+
                 Tarefa novaTarefa = new Tarefa(nome, descricao, prioridade, dataEntrega, nivelPrioridade, statusTarefa);
                 novaTarefa.exibirResumo();
                 novaTarefa.analisarTarefa();
 
                 try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream("tarefas.csv", true), StandardCharsets.UTF_8))) {
+
+                    //verificar se o arquivo está vazio para colocar o cabecalho
                     if (arquivo.length() == 0) {
-                        writer.write("Nome,Descrição,Prioridade,DataEntrega");
+                        writer.write("Nome , Descrição , Prioridade , DataEntrega");
                         writer.newLine();
                     }
-                    writer.write(nome + "," + descricao + "," + prioridade + "," + dataEntrega);
+
+                    //grava a tarefa - escreve no CSV
+                    writer.write(nome + " , " + descricao + " , " + prioridade + " , " + dataEntregaFor);
                     writer.newLine();
+
                     JOptionPane.showMessageDialog(frame, "Tarefa cadastrada com sucesso!");
-                    modeloLista.addElement(novaTarefa.getNome() + "  |  " + novaTarefa.getPrioridade() + "  |  " + novaTarefa.getDataEntrega());
+
+                    //ordenando e reescrevendo o Painel
+                    tarefas.add(novaTarefa);
+                    tarefas.sort(Comparator.comparing(Tarefa::getDataEntrega));
+
+                    modeloLista.clear();
+                    for (Tarefa t : tarefas) {
+                        modeloLista.addElement(t.getNome() + "  |  " + t.getPrioridade() + "  |  " + t.getDataEntrega().format(formatter));
+                    }
                 }
 
+                //Limpar os campos após o cadastro
                 txtNome.setText("");
                 txtDescricao.setText("");
                 cbPrioridade.setSelectedIndex(0);
@@ -201,13 +309,24 @@ public class FormularioCadastramento {
 
         // Ação do botão Excluir
         btnExcluir.addActionListener((ActionEvent e) -> {
+            String item = listaTarefas.getSelectedValue();
+            //separando a linha pelo delimitador Barra e peqando a posição zero
+            String nomeSelecionado = item.split("\\|")[0].trim();
+
+            try {
+                excluirPorNome("tarefas.csv", nomeSelecionado);
+            } catch (Exception ex) {
+                throw new RuntimeException(ex);
+            }
+
             int tarefaSelecionada = listaTarefas.getSelectedIndex();
+
             if (tarefaSelecionada != -1) {
                 modeloLista.remove(tarefaSelecionada);
                 JOptionPane.showMessageDialog(null, "Tarefa excluída com sucesso!");
             } else {
                 JOptionPane.showMessageDialog(null, "Selecione uma tarefa para excluir.");
-            }
+                    }
         });
 
         // Ação do botão Filtrar
